@@ -1,0 +1,7 @@
+.{
+    .name = .sunrise,
+    .version = "2.0.1",
+    .fingerprint = 0x82fb67cc3729b79e,
+    .minimum_zig_version = "0.16.0",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}
