@@ -139,9 +139,8 @@ const help_text =
     \\  --when WHEN    What day is it? e.g. --when "1999-12-31"
     \\  --lat LAT      Decimal latitude (use with --lon)
     \\  --lon LON      Decimal longitude (use with --lat)
-    \\  --simple       Simpler output, "08:11 16:04" vs "sunrise-emoji 08:11 sunset-emoji 16:04"
     \\
-;
+++ "  --simple       Simpler output, \"08:11 16:04\" vs \"\xf0\x9f\x8c\x85 08:11 \xf0\x9f\x8c\x87 16:04\"\n";
 
 /// Format a SunEvent as a time string into buf.
 /// Returns the written slice.
