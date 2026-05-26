@@ -16,10 +16,10 @@ const LatLonRaw = struct {
 
 // --- Functions ---
 
-pub fn parseResponse(body: []const u8) !LatLon {
+pub fn parseResponse(gpa: std.mem.Allocator, body: []const u8) !LatLon {
     const parsed = try std.json.parseFromSlice(
         LatLonRaw,
-        std.heap.page_allocator,
+        gpa,
         body,
         .{ .ignore_unknown_fields = true },
     );
@@ -29,8 +29,10 @@ pub fn parseResponse(body: []const u8) !LatLon {
 
     if (math.isNan(raw.lat) or math.isNan(raw.lon)) return error.MissingField;
 
-    std.debug.assert(raw.lat >= -90.0 and raw.lat <= 90.0);
-    std.debug.assert(raw.lon >= -180.0 and raw.lon <= 180.0);
+    // Validate coordinate ranges. Runtime check, not assert, because data
+    // comes from an untrusted HTTP response.
+    if (raw.lat < -90.0 or raw.lat > 90.0) return error.MissingField;
+    if (raw.lon < -180.0 or raw.lon > 180.0) return error.MissingField;
 
     return .{ .lat = raw.lat, .lon = raw.lon };
 }
@@ -50,13 +52,13 @@ pub fn lookup(gpa: std.mem.Allocator, io: std.Io) !LatLon {
     if (result.status != .ok) return error.HttpRequestFailed;
 
     const body = aw.written();
-    return parseResponse(body);
+    return parseResponse(gpa, body);
 }
 
 // --- Tests ---
 
 test "parseResponse: valid JSON" {
-    const ll = try parseResponse(
+    const ll = try parseResponse(std.testing.allocator,
         \\{"lat":51.5074,"lon":-0.1278}
     );
     try std.testing.expectApproxEqAbs(@as(f64, 51.5074), ll.lat, 1e-9);
@@ -64,7 +66,7 @@ test "parseResponse: valid JSON" {
 }
 
 test "parseResponse: extra fields ignored" {
-    const ll = try parseResponse(
+    const ll = try parseResponse(std.testing.allocator,
         \\{"status":"success","lat":40.7128,"lon":-74.0060,"city":"New York"}
     );
     try std.testing.expectApproxEqAbs(@as(f64, 40.7128), ll.lat, 1e-9);
@@ -72,19 +74,19 @@ test "parseResponse: extra fields ignored" {
 }
 
 test "parseResponse: missing lat" {
-    try std.testing.expectError(error.MissingField, parseResponse(
+    try std.testing.expectError(error.MissingField, parseResponse(std.testing.allocator,
         \\{"lon":1.0}
     ));
 }
 
 test "parseResponse: empty object" {
-    try std.testing.expectError(error.MissingField, parseResponse(
+    try std.testing.expectError(error.MissingField, parseResponse(std.testing.allocator,
         \\{}
     ));
 }
 
 test "parseResponse: invalid JSON" {
-    try std.testing.expectError(error.UnexpectedToken, parseResponse(
+    try std.testing.expectError(error.UnexpectedToken, parseResponse(std.testing.allocator,
         \\"not json"
     ));
 }
