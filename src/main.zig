@@ -4,93 +4,32 @@ const noaa = @import("noaa.zig");
 const localtime = @import("localtime.zig");
 const geoip = @import("geoip.zig");
 
-// --- Task 6: DMS Coordinate Parsing ---
+// --- DMS Coordinate Parsing ---
 
-/// Parse a single DMS component string into decimal degrees.
-/// Input has already been stripped of cardinal letter and leading/trailing spaces.
-/// Degree/minute/second markers (°, ', ") have been replaced with spaces.
-/// Handles:
-///   "51.5074"          -> 51.5074
-///   "51 30 26"         -> 51 + 30/60 + 26/3600
-///   "51 30"            -> 51 + 30/60
-pub fn parseDmsComponent(s: []const u8) !f64 {
-    // First try direct float parse.
-    if (std.fmt.parseFloat(f64, s)) |v| return v else |_| {}
+/// Convert a DMS string like "51°30'26\"N" or "51.5074" into a decimal value.
+/// Any byte that is not a digit (0-9), dot (.), or minus (-) is replaced with a space,
+/// then tokens are parsed as degrees [minutes [seconds]].
+pub fn dmsToDecimal(s: []const u8) !f64 {
+    var buf: [256]u8 = undefined;
+    if (s.len > buf.len) return error.InvalidCharacter;
 
-    // Fall back to splitting on spaces: degrees [minutes [seconds]].
-    var it = std.mem.tokenizeScalar(u8, s, ' ');
+    // Replace non-numeric, non-dot, non-minus bytes with spaces.
+    for (s, 0..) |c, i| {
+        buf[i] = if (std.ascii.isDigit(c) or c == '.' or c == '-') c else ' ';
+    }
+    const norm = std.mem.trim(u8, buf[0..s.len], " ");
 
+    var it = std.mem.tokenizeScalar(u8, norm, ' ');
     const deg_str = it.next() orelse return error.InvalidCharacter;
     const deg = try std.fmt.parseFloat(f64, deg_str);
 
-    const min_str = it.next() orelse return error.InvalidCharacter;
+    const min_str = it.next() orelse return deg;
     const min = try std.fmt.parseFloat(f64, min_str);
 
-    var sec: f64 = 0.0;
-    if (it.next()) |sec_str| {
-        sec = try std.fmt.parseFloat(f64, sec_str);
-    }
+    const sec_str = it.next() orelse return deg + min / 60.0;
+    const sec = try std.fmt.parseFloat(f64, sec_str);
 
     return deg + min / 60.0 + sec / 3600.0;
-}
-
-/// Replace degree/minute/second Unicode and ASCII markers with spaces for parsing.
-/// Modifies buf in place and returns the resulting slice length.
-fn normalizeDmsMarkers(src: []const u8, buf: []u8) usize {
-    var out: usize = 0;
-    var i: usize = 0;
-    while (i < src.len) {
-        // UTF-8 encoding of U+00B0 DEGREE SIGN: 0xC2 0xB0
-        if (i + 1 < src.len and src[i] == 0xC2 and src[i + 1] == 0xB0) {
-            buf[out] = ' ';
-            out += 1;
-            i += 2;
-            continue;
-        }
-        // ASCII degree (rare, but handle it)
-        const c = src[i];
-        if (c == '\'' or c == '"') {
-            buf[out] = ' ';
-        } else {
-            buf[out] = c;
-        }
-        out += 1;
-        i += 1;
-    }
-    return out;
-}
-
-/// Strip whitespace from both ends.
-fn trim(s: []const u8) []const u8 {
-    return std.mem.trim(u8, s, " \t\r\n");
-}
-
-/// Parse one half of a DMS string (after splitting on the separator).
-/// Strips cardinal letter and normalizes markers before parsing.
-/// Returns (value, cardinal_or_0).
-fn parseHalf(raw: []const u8) !struct { value: f64, cardinal: u8 } {
-    var s = trim(raw);
-
-    // Detect and strip trailing cardinal letter.
-    var cardinal: u8 = 0;
-    if (s.len > 0) {
-        const last = s[s.len - 1];
-        if (last == 'N' or last == 'S' or last == 'E' or last == 'W') {
-            cardinal = last;
-            s = trim(s[0 .. s.len - 1]);
-        }
-    }
-
-    // Also check if the sign is provided as a leading '-'.
-    // (decimal-with-sign case: "-0.1278")
-
-    // Normalize DMS markers.
-    var buf: [128]u8 = undefined;
-    const norm_len = normalizeDmsMarkers(s, &buf);
-    const norm = trim(buf[0..norm_len]);
-
-    const value = try parseDmsComponent(norm);
-    return .{ .value = value, .cardinal = cardinal };
 }
 
 /// Parse a DMS coordinate string into LatLon.
@@ -99,75 +38,60 @@ fn parseHalf(raw: []const u8) !struct { value: f64, cardinal: u8 } {
 ///   "51.5074N 0.1278W"         (decimal with cardinal)
 ///   "51.5074 -0.1278"          (decimal with sign)
 pub fn parseDms(coord: []const u8) !geoip.LatLon {
-    const s = trim(coord);
+    // Split on whitespace; expect exactly 2 parts.
+    var it = std.mem.tokenizeAny(u8, coord, " \t\r\n");
+    const first = it.next() orelse return error.InvalidCharacter;
+    const second = it.next() orelse return error.InvalidCharacter;
+    if (it.next() != null) return error.InvalidCharacter;
 
-    // Find the split between lat and lon.
-    // Strategy: scan for a cardinal letter followed by a space, that's the split point.
-    // Otherwise, find the last space before a digit or sign.
-    var split: ?usize = null;
+    // Detect cardinal letters to determine which part is lat vs lon and sign.
+    var ns_part: []const u8 = first;
+    var ew_part: []const u8 = second;
 
-    // Look for cardinal + space pattern.
-    var i: usize = 0;
-    while (i < s.len) {
-        const c = s[i];
-        if (c == 'N' or c == 'S' or c == 'E' or c == 'W') {
-            // Check if followed by a space (with possible gap).
-            var j = i + 1;
-            while (j < s.len and s[j] == ' ') j += 1;
-            if (j > i + 1 or (j < s.len and j == i + 1 and s[j] != 'N' and s[j] != 'S' and s[j] != 'E' and s[j] != 'W')) {
-                // Split after the cardinal letter.
-                split = i + 1;
-                break;
-            }
+    var north: f64 = 1.0;
+    var east: f64 = 1.0;
+
+    const has_cardinal = blk: {
+        for (coord) |c| {
+            const u = std.ascii.toUpper(c);
+            if (u == 'N' or u == 'S' or u == 'E' or u == 'W') break :blk true;
         }
-        i += 1;
-    }
+        break :blk false;
+    };
 
-    if (split == null) {
-        // No cardinal found. Find last space before a digit or sign.
-        var j: usize = s.len;
-        while (j > 0) {
-            j -= 1;
-            if (s[j] == ' ') {
-                // Check if what follows is a digit or '-' or '+'.
-                const after = trim(s[j + 1 ..]);
-                if (after.len > 0 and (std.ascii.isDigit(after[0]) or after[0] == '-' or after[0] == '+')) {
-                    split = j;
-                    break;
-                }
-            }
+    if (has_cardinal) {
+        // Detect N/S in first part to determine order.
+        const first_upper = blk: {
+            var tmp: [256]u8 = undefined;
+            const len = @min(first.len, tmp.len);
+            for (first[0..len], 0..) |c, i| tmp[i] = std.ascii.toUpper(c);
+            break :blk tmp[0..len];
+        };
+
+        const first_has_ns = std.mem.indexOfAny(u8, first_upper, "NS") != null;
+        if (!first_has_ns) {
+            // First part is EW, second is NS -- swap.
+            ns_part = second;
+            ew_part = first;
+        }
+
+        // Determine sign from the full coordinate string.
+        for (coord) |c| {
+            if (std.ascii.toUpper(c) == 'S') north = -1.0;
+            if (std.ascii.toUpper(c) == 'W') east = -1.0;
         }
     }
 
-    const sp = split orelse return error.InvalidCharacter;
-
-    const lat_str = s[0..sp];
-    const lon_str = s[sp..];
-
-    const lat_half = try parseHalf(lat_str);
-    const lon_half = try parseHalf(lon_str);
-
-    var lat = lat_half.value;
-    var lon = lon_half.value;
-
-    // Apply cardinal signs.
-    if (lat_half.cardinal == 'S') lat = -lat;
-    if (lon_half.cardinal == 'W') lon = -lon;
-
-    // If first component has E/W, it was actually longitude; swap.
-    if (lat_half.cardinal == 'E' or lat_half.cardinal == 'W') {
-        const tmp = lat;
-        lat = lon;
-        lon = tmp;
-    }
-
+    const lat = north * try dmsToDecimal(ns_part);
+    const lon = east * try dmsToDecimal(ew_part);
     return .{ .lat = lat, .lon = lon };
 }
 
-// --- Task 7: CLI Argument Parsing and Output Formatting ---
+// --- CLI Argument Parsing and Output Formatting ---
 
 const Args = struct {
     simple: bool = false,
+    help: bool = false,
     lat: ?f64 = null,
     lon: ?f64 = null,
     where: ?geoip.LatLon = null,
@@ -179,7 +103,9 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
     var i: usize = 1; // skip argv[0]
     while (i < argv.len) : (i += 1) {
         const arg = argv[i];
-        if (std.mem.eql(u8, arg, "--simple")) {
+        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
+            result.help = true;
+        } else if (std.mem.eql(u8, arg, "--simple")) {
             result.simple = true;
         } else if (std.mem.eql(u8, arg, "--lat")) {
             i += 1;
@@ -203,6 +129,19 @@ fn parseArgs(argv: []const [:0]const u8) !Args {
     }
     return result;
 }
+
+const help_text =
+    \\usage: sunrise [--where WHERE] [--when WHEN] [--lat LAT --lon LON] [--simple] [--help]
+    \\
+    \\options:
+    \\  -h, --help     show this help message and exit
+    \\  --where WHERE  Where are we? e.g. London: --where "51°30'26"N 0°7'39"W"
+    \\  --when WHEN    What day is it? e.g. --when "1999-12-31"
+    \\  --lat LAT      Decimal latitude (use with --lon)
+    \\  --lon LON      Decimal longitude (use with --lat)
+    \\  --simple       Simpler output, "08:11 16:04" vs "sunrise-emoji 08:11 sunset-emoji 16:04"
+    \\
+;
 
 /// Format a SunEvent as a time string into buf.
 /// Returns the written slice.
@@ -245,6 +184,13 @@ pub fn main(init: std.process.Init) !void {
         try stderr.flush();
         std.process.exit(1);
     };
+
+    // Handle --help.
+    if (args.help) {
+        try stdout.writeAll(help_text);
+        try stdout.flush();
+        std.process.exit(0);
+    }
 
     // Validate mutually exclusive options.
     if ((args.lat != null or args.lon != null) and args.where != null) {
@@ -339,21 +285,27 @@ pub fn main(init: std.process.Init) !void {
 
 // --- Tests ---
 
-test "parseDmsComponent: decimal" {
-    const v = try parseDmsComponent("51.5074");
+test "dmsToDecimal: decimal" {
+    const v = try dmsToDecimal("51.5074");
     try std.testing.expectApproxEqAbs(@as(f64, 51.5074), v, 1e-9);
 }
 
-test "parseDmsComponent: degrees minutes seconds" {
-    const v = try parseDmsComponent("51 30 26");
+test "dmsToDecimal: degrees minutes seconds" {
+    const v = try dmsToDecimal("51 30 26");
     // 51 + 30/60 + 26/3600 = 51.507222...
     try std.testing.expectApproxEqAbs(@as(f64, 51.5072222222), v, 1e-6);
 }
 
-test "parseDmsComponent: degrees minutes" {
-    const v = try parseDmsComponent("0 7");
+test "dmsToDecimal: degrees minutes" {
+    const v = try dmsToDecimal("0 7");
     // 0 + 7/60 = 0.1166...
     try std.testing.expectApproxEqAbs(@as(f64, 0.11666666), v, 1e-6);
+}
+
+test "dmsToDecimal: DMS with Unicode degree sign" {
+    // "51°30'26" -- degree sign is 0xC2 0xB0
+    const v = try dmsToDecimal("51\xc2\xb030'26");
+    try std.testing.expectApproxEqAbs(@as(f64, 51.5072222222), v, 1e-6);
 }
 
 test "parseDms: DMS with Unicode degree sign" {
