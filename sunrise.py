@@ -5,7 +5,7 @@
 #   "attrs",
 #   "cattrs",
 #   "geocoder@https://github.com/AlexBlandin/geocoder3.git",
-#   "whenever>=0.9",
+#   "whenever>=0.10.0",
 #   # "skyfield",
 # ]
 # ///
@@ -85,5 +85,6 @@ if __name__ == "__main__":
       case _:
         day_ord = "th"
     print(
-      f"{sunrise_sunset} | {now.py_datetime().strftime('%A the %d# of %B | %Y-%m-%d | UNIX: ~$s'.replace('#', day_ord).replace('$', str(now.timestamp())))}"
+      # f"{sunrise_sunset} | {now.py_datetime().strftime('%A the %d# of %B | %Y-%m-%d | UNIX: ~$s'.replace('#', day_ord).replace('$', str(now.timestamp())))}"
+      f"{sunrise_sunset} | {now.to_stdlib().strftime('%A the %d# of %B | %Y-%m-%d | UNIX: ~$s'.replace('#', day_ord).replace('$', str(now.timestamp())))}"
     )

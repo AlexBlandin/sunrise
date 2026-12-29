@@ -124,7 +124,7 @@ def current_day(when: whenever.ZonedDateTime | datetime | str | None = None) -> 
       tdy = date
     case _:
       tdy = whenever.ZonedDateTime.now_in_system_tz()
-  return tdy.start_of_day()
+  return tdy.start_of("day")  # tdy.start_of_day()
 
 
 def nearest_minute(dt: whenever.ZonedDateTime) -> whenever.ZonedDateTime:
@@ -145,7 +145,8 @@ def format_sunrise_sunset(
   def _format(when: str | whenever.ZonedDateTime) -> str:
     match when:
       case whenever.ZonedDateTime() as when:
-        return f"{nearest_minute(when).py_datetime():%H:%M}"
+        # return f"{nearest_minute(when).py_datetime():%H:%M}"
+        return f"{nearest_minute(when).to_stdlib():%H:%M}"
       case _:
         return when
 

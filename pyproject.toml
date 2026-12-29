@@ -10,11 +10,11 @@ dependencies = [
   "attrs",
   "cattrs",
   "geocoder@https://github.com/AlexBlandin/geocoder3.git",
-  "whenever>0.8",
+  "whenever>=0.10.0",
 ]
 
 [dependency-groups]
-dev = ["ruff"]
+dev = ["ruff", "ty", "zuban"]
 
 [project.optional-dependencies]
 skyfield = ["skyfield"]
@@ -50,6 +50,9 @@ ignore = [
   "COM819", # ruff format
   "ISC001", # ruff format
   "ISC002", # ruff format
+]
+unfixable = [
+  "F401", # don't auto-remove unused imports
 ]
 
 [tool.ruff.lint.pydocstyle]

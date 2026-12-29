@@ -58,7 +58,8 @@ def approx(
     zenith = radians(90 + 50 / 60)
 
     # 1. first calculate the day of the year
-    day_of_year = day.date().days_since(whenever.Date(day.year, 1, 1)) + 1
+    # day_of_year = day.date().days_since(whenever.Date(day.year, 1, 1)) + 1
+    day_of_year = day.date().since(whenever.Date(day.year, 1, 1), total="days") + 1
 
     # 2. convert the longitude to hour value and calculate an approximate time
     lng_hour = longitude / 15
